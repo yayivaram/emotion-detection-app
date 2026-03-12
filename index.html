@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Emotion Detection HUD</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+
+    :root {
+      --primary: #00f5ff;
+      --bg: #0a0a0f;
+      --happy: #FFD700;
+      --sad: #4A90E2;
+      --angry: #FF4444;
+      --fearful: #9B59B6;
+      --disgusted: #2ECC71;
+      --surprised: #FF8C00;
+      --neutral: #888888;
+      --transition: 0.3s ease;
+      --current-color: var(--primary);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background-color: var(--bg);
+      color: var(--primary);
+      font-family: 'Share Tech Mono', monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Grid Background */
+    .grid-bg {
+      position: fixed;
+      inset: 0;
+      background-image: 
+        radial-gradient(circle at center, rgba(0, 245, 255, 0.1) 0%, transparent 60%),
+        linear-gradient(rgba(0, 245, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 245, 255, 0.05) 1px, transparent 1px);
+      background-size: 100% 100%, 40px 40px, 40px 40px;
+      z-index: -2;
+      animation: gridMove 20s linear infinite;
+    }
+
+    @keyframes gridMove {
+      0% { transform: translateY(0); }
+      100% { transform: translateY(40px); }
+    }
+
+    /* CRT Scanline Overlay */
+    .scanlines {
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.15),
+        rgba(0, 0, 0, 0.15) 1px,
+        transparent 1px,
+        transparent 2px
+      );
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    /* Main Container */
+    .container {
+      width: 100%;
+      max-width: 800px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      z-index: 1;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      padding: 10px 20px;
+      border: 1px solid var(--current-color);
+      background: rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(5px);
+      box-shadow: 0 0 10px rgba(0, 245, 255, 0.2);
+      transition: border-color var(--transition);
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.2rem;
+      letter-spacing: 2px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      background-color: var(--current-color);
+      border-radius: 50%;
+      box-shadow: 0 0 8px var(--current-color);
+    }
+
+    .blinking {
+      animation: blink 1s infinite alternate;
+    }
+    
+    @keyframes blink {
+      0% { opacity: 0.3; }
+      100% { opacity: 1; }
+    }
+
+    .mic-btn {
+      background: transparent;
+      border: 1px solid var(--primary);
+      color: var(--primary);
+      padding: 8px 15px;
+      font-family: inherit;
+      font-size: 1rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.2s;
+    }
+
+    .mic-btn:hover {
+      background: rgba(0, 245, 255, 0.1);
+      box-shadow: 0 0 10px rgba(0, 245, 255, 0.3);
+    }
+    
+    .mic-btn.active {
+      background: var(--primary);
+      color: #000;
+      box-shadow: 0 0 15px var(--primary);
+    }
+
+    /* Video Section */
+    .video-wrapper {
+      position: relative;
+      width: 100%;
+      border: 2px solid var(--current-color);
+      box-shadow: 0 0 20px var(--current-color), inset 0 0 20px rgba(0, 0, 0, 0.8);
+      background: #000;
+      transition: border-color var(--transition), box-shadow var(--transition);
+      overflow: hidden;
+    }
+
+    .mirror-layer {
+      position: relative;
+      width: 100%;
+      display: flex; /* avoids inline gap under video */
+      transform: scaleX(-1);
+    }
+
+    video {
+      width: 100%;
+      height: auto;
+      object-fit: cover;
+    }
+
+    canvas {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+    }
+
+    .video-wrapper.flash {
+      animation: flashBorder 0.3s ease-out;
+    }
+
+    @keyframes flashBorder {
+      0% { background: var(--current-color); opacity: 0.8; }
+      100% { background: #000; opacity: 1; }
+    }
+
+    /* CSS L-Shaped Bounding Box */
+    .bounding-box {
+      position: absolute;
+      border: none;
+      z-index: 10;
+      pointer-events: none;
+      display: none;
+      transition: all 0.1s linear;
+    }
+
+    .bounding-box::before,
+    .bounding-box::after,
+    .bounding-box .corner-bl,
+    .bounding-box .corner-br {
+      content: '';
+      position: absolute;
+      width: 25px;
+      height: 25px;
+      border: 3px solid var(--current-color);
+      transition: border-color var(--transition);
+      box-shadow: 0 0 8px var(--current-color);
+    }
+
+    /* Top Left */
+    .bounding-box::before {
+      top: 0; left: 0;
+      border-right: none; border-bottom: none;
+    }
+    /* Top Right */
+    .bounding-box::after {
+      top: 0; right: 0;
+      border-left: none; border-bottom: none;
+    }
+    /* Bottom Left */
+    .bounding-box .corner-bl {
+      bottom: 0; left: 0;
+      border-right: none; border-top: none;
+    }
+    /* Bottom Right */
+    .bounding-box .corner-br {
+      bottom: 0; right: 0;
+      border-left: none; border-top: none;
+    }
+
+    /* Emotion Display */
+    .emotion-display {
+      text-align: center;
+      min-height: 80px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .emotion-label {
+      font-size: 3rem;
+      font-weight: bold;
+      letter-spacing: 5px;
+      color: var(--current-color);
+      text-shadow: 0 0 15px var(--current-color);
+      transition: color var(--transition), text-shadow var(--transition);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+    }
+
+    .glitch {
+      animation: glitch 0.3s cubic-bezier(.25, .46, .45, .94) both;
+    }
+
+    @keyframes glitch {
+      0% { transform: translate(0) }
+      20% { transform: translate(-3px, 3px) }
+      40% { transform: translate(-3px, -3px) }
+      60% { transform: translate(3px, 3px) }
+      80% { transform: translate(3px, -3px) }
+      100% { transform: translate(0) }
+    }
+
+    /* Confidence Bar */
+    .confidence-container {
+      width: 100%;
+      height: 15px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid var(--current-color);
+      position: relative;
+      margin-top: 10px;
+      transition: border-color var(--transition);
+    }
+
+    .confidence-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--current-color);
+      box-shadow: 0 0 10px var(--current-color);
+      transition: width 0.2s ease, background var(--transition);
+    }
+    
+    .confidence-text {
+      position: absolute;
+      top: -25px;
+      right: 0;
+      font-size: 0.9rem;
+      color: var(--current-color);
+      transition: color var(--transition);
+    }
+
+    /* History Strip */
+    .history-strip {
+      display: flex;
+      justify-content: center;
+      gap: 15px;
+      margin-top: 10px;
+      padding: 10px;
+      background: rgba(0,0,0,0.4);
+      border-radius: 5px;
+      border: 1px dashed rgba(255,255,255,0.2);
+    }
+
+    .history-item {
+      font-size: 1.8rem;
+      opacity: 0.5;
+      transform: scale(0.8);
+      transition: all 0.3s ease;
+    }
+
+    .history-item:first-child {
+      opacity: 1;
+      transform: scale(1.1);
+      filter: drop-shadow(0 0 5px var(--current-color));
+    }
+
+    /* Loading Overlay */
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 10, 15, 0.95);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 50;
+      font-size: 1.5rem;
+      gap: 20px;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .loading-spinner {
+      width: 50px;
+      height: 50px;
+      border: 3px solid rgba(0, 245, 255, 0.3);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+
+    /* Responsive */
+    @media (max-width: 600px) {
+      .emotion-label { font-size: 2rem; }
+      .header { flex-direction: column; gap: 10px; }
+      .container { padding: 10px; }
+    }
+  </style>
+      <script defer src="https://cdn.jsdelivr.net/npm/face-api.js/dist/face-api.min.js"></script>
+</head>
+<body>
+  <div class="grid-bg"></div>
+  <div class="scanlines"></div>
+
+  <div id="loading-overlay">
+    <div class="loading-spinner" id="loading-spinner"></div>
+    <div id="loading-text">INITIALIZING SYSTEMS...</div>
+  </div>
+
+  <div class="container">
+    <header class="header">
+      <div class="status">
+        <div class="dot blinking" id="status-dot"></div>
+        <span id="status-text">SYSTEM STANDBY</span>
+      </div>
+      <button class="mic-btn" id="tts-toggle">
+        <svg fill="currentColor" width="16" height="16" viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+        VOICE TX: <span id="tts-state">OFF</span>
+      </button>
+    </header>
+
+    <div class="video-wrapper" id="video-wrapper">
+      <div class="mirror-layer">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="canvas"></canvas>
+        <div class="bounding-box" id="bounding-box">
+          <div class="corner-bl"></div>
+          <div class="corner-br"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="emotion-display">
+      <div class="emotion-label" id="emotion-label">AWAITING TARGET</div>
+      <div class="confidence-container">
+        <div class="confidence-text"><span id="confidence-val">0</span>% CONFIDENCE</div>
+        <div class="confidence-bar" id="confidence-bar"></div>
+      </div>
+    </div>
+
+    <div class="history-strip" id="history-strip">
+      <div class="history-item">➖</div>
+      <div class="history-item">➖</div>
+      <div class="history-item">➖</div>
+      <div class="history-item">➖</div>
+      <div class="history-item">➖</div>
+    </div>
+  </div>
+
+  <script>
+    const COLORS = {
+      happy: '#FFD700',
+      sad: '#4A90E2',
+      angry: '#FF4444',
+      fearful: '#9B59B6',
+      disgusted: '#2ECC71',
+      surprised: '#FF8C00',
+      neutral: '#888888',
+      default: '#00f5ff'
+    };
+
+    const EMOJIS = {
+      happy: '😊',
+      sad: '😢',
+      angry: '😠',
+      fearful: '😨',
+      disgusted: '🤢',
+      surprised: '😮',
+      neutral: '😐'
+    };
+
+    const LABELS = {
+      happy: 'HAPPY',
+      sad: 'SAD',
+      angry: 'ANGRY',
+      fearful: 'FEARFUL',
+      disgusted: 'DISGUSTED',
+      surprised: 'SURPRISED',
+      neutral: 'NEUTRAL'
+    };
+
+    // Elements
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const bBox = document.getElementById('bounding-box');
+    const loadingOverlay = document.getElementById('loading-overlay');
+    const loadingText = document.getElementById('loading-text');
+    const statusText = document.getElementById('status-text');
+    const emotionLabel = document.getElementById('emotion-label');
+    const confidenceBar = document.getElementById('confidence-bar');
+    const confidenceVal = document.getElementById('confidence-val');
+    const historyStrip = document.getElementById('history-strip');
+    const videoWrapper = document.getElementById('video-wrapper');
+    const ttsToggle = document.getElementById('tts-toggle');
+    const ttsState = document.getElementById('tts-state');
+    const loadingSpinner = document.getElementById('loading-spinner');
+
+    let history = [];
+    let ttsEnabled = false;
+    let currentEmotion = null;
+    let lastSpokenTime = 0;
+
+    // The original prompt requested 'https://cdn.jsdelivr.net/npm/face-api.js/weights/'
+    // However, the npm package does not include the weights folder so it 404s.
+    // Using the official github pages URL for models.
+    const USER_WEIGHTS_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+    const FALLBACK_WEIGHTS_URL = 'https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights';
+
+    const waitForFaceApi = async () => {
+      while (typeof faceapi === 'undefined') {
+        await new Promise(r => setTimeout(r, 100));
+      }
+    };
+
+    async function init() {
+      try {
+        await waitForFaceApi();
+        loadingText.innerText = 'LOADING NEURAL WEIGHTS...';
+        
+        try {
+          await faceapi.nets.tinyFaceDetector.loadFromUri(USER_WEIGHTS_URL);
+          await faceapi.nets.faceExpressionNet.loadFromUri(USER_WEIGHTS_URL);
+          // Optional: faceLandmark68Net to draw landmark dots
+          await faceapi.nets.faceLandmark68Net.loadFromUri(USER_WEIGHTS_URL);
+        } catch (e) {
+          console.warn('Requested CDN path failed, falling back to official models.');
+          await faceapi.nets.tinyFaceDetector.loadFromUri(FALLBACK_WEIGHTS_URL);
+          await faceapi.nets.faceExpressionNet.loadFromUri(FALLBACK_WEIGHTS_URL);
+          await faceapi.nets.faceLandmark68Net.loadFromUri(FALLBACK_WEIGHTS_URL);
+        }
+
+        loadingText.innerText = 'ACCESSING OPTIC SENSOR...';
+        
+        const stream = await navigator.mediaDevices.getUserMedia({ 
+          video: { facingMode: 'user' },
+          audio: false
+        });
+        
+        video.srcObject = stream;
+
+        // Ensure canvas dimensions match video
+        video.addEventListener('loadedmetadata', () => {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        });
+
+        video.addEventListener('play', () => {
+          loadingOverlay.style.opacity = '0';
+          setTimeout(() => loadingOverlay.style.display = 'none', 300);
+          
+          statusText.innerText = 'SCANNING...';
+          startDetection();
+        });
+
+      } catch (err) {
+        console.error(err);
+        loadingOverlay.style.background = 'rgba(200, 0, 0, 0.9)';
+        loadingSpinner.style.display = 'none';
+        
+        if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
+          loadingText.innerText = 'ERR: OPTIC SENSOR ACCESS DENIED OR UNAVAILABLE.\nSYSTEM HALTED.';
+        } else {
+          loadingText.innerText = `ERR: SYSTEM BOOT FAILURE.\n${err.message}`;
+        }
+      }
+    }
+
+    function startDetection() {
+      // Create options
+      const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.3 });
+
+      setInterval(async () => {
+        // We only have the video playing. We must ensure faceapi gets correct dimensions
+        const displaySize = { width: video.videoWidth, height: video.videoHeight };
+        
+        // Match canvas dimensions without clearing the faceapi dimensions map
+        faceapi.matchDimensions(canvas, displaySize);
+
+        const detection = await faceapi.detectSingleFace(video, options)
+                                       .withFaceLandmarks()
+                                       .withFaceExpressions();
+        
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (detection) {
+          statusText.innerText = 'SUBJECT ACQUIRED';
+          
+          const resizedDetections = faceapi.resizeResults(detection, displaySize);
+          
+          // Draw Landmark dots on canvas
+          // To make it look cool & techy, we'll draw dots instead of lines if we want, or use built in draw
+          const drawOptions = { color: 'var(--current-color)', lineWidth: 2 };
+          // We can't pass css var to drawLandmarks directly like that because it's evaluated in JS canvas, so we resolve it
+          const currentColorValue = getComputedStyle(document.documentElement).getPropertyValue('--current-color').trim();
+          faceapi.draw.drawFaceLandmarks(canvas, resizedDetections, { color: currentColorValue || '#00f5ff', lineWidth: 1, drawLines: false });
+          
+          // Render Bounding Box CSS Element for animated L-corners
+          const box = resizedDetections.detection.box;
+          bBox.style.display = 'block';
+          
+          // Since .mirror-layer is scaleX(-1), both the video and the absolutely positioned elements inside it are mirrored!
+          // This means a left=X% will visually appear on the right side if left=X% was originally determined logically.
+          // BUT, faceapi gives coordinates based on the pixel data.
+          // If the `<video>` is mirrored via CSS, faceapi reads the UNMIRRORED pixel data!
+          // So if you move your head to the Left of your room (Right on the mirrored screen), faceapi says x is large (Right side unmirrored).
+          // And we put `left = large`. In the mirrored container, `left = large` visually places it on the Left (Right of the physical room).
+          // Oh wait, `left = large` inside a mirrored container means it is visually on the left of the screen.
+          // Is that correct?
+          // Physical room: I move my head to the Left. Unmirrored webcam sees me on the Right. FaceAPI x is large.
+          // Mirrored container: `left = large px`. But container is flipped, so `left = large` appears on the LEFT of the screen.
+          // Which visually matches where my head is! So NO math changes needed!
+          
+          bBox.style.left = `${(box.x / displaySize.width) * 100}%`;
+          bBox.style.top = `${(box.y / displaySize.height) * 100}%`;
+          bBox.style.width = `${(box.width / displaySize.width) * 100}%`;
+          bBox.style.height = `${(box.height / displaySize.height) * 100}%`;
+
+          // Get top emotion
+          const expressions = detection.expressions;
+          const topEmotion = Object.keys(expressions).reduce((a, b) => expressions[a] > expressions[b] ? a : b);
+          const confidence = Math.round(expressions[topEmotion] * 100);
+
+          updateUI(topEmotion, confidence);
+
+        } else {
+          statusText.innerText = 'NO FACE';
+          bBox.style.display = 'none';
+          
+          updateUI(null, 0);
+        }
+      }, 200);
+    }
+
+    function updateUI(emotion, confidence) {
+      if (!emotion) {
+        document.documentElement.style.setProperty('--current-color', COLORS.default);
+        confidenceBar.style.width = '0%';
+        confidenceVal.innerText = '0';
+        emotionLabel.innerText = 'AWAITING TARGET';
+        return;
+      }
+
+      confidenceBar.style.width = `${confidence}%`;
+      confidenceVal.innerText = confidence;
+
+      if (currentEmotion !== emotion) {
+        // Flash border
+        videoWrapper.classList.remove('flash');
+        void videoWrapper.offsetWidth; // trigger reflow
+        videoWrapper.classList.add('flash');
+
+        // Update Color
+        const newColor = COLORS[emotion];
+        document.documentElement.style.setProperty('--current-color', newColor);
+        
+        // Typewriter / Glitch effect
+        emotionLabel.innerText = LABELS[emotion];
+        emotionLabel.classList.remove('glitch');
+        void emotionLabel.offsetWidth;
+        emotionLabel.classList.add('glitch');
+
+        // Update History
+        updateHistory(emotion);
+
+        // TTS
+        speakEmotion(emotion);
+
+        currentEmotion = emotion;
+      }
+    }
+
+    function updateHistory(emotion) {
+      history.unshift(EMOJIS[emotion]);
+      if (history.length > 5) history.pop();
+      
+      const items = historyStrip.querySelectorAll('.history-item');
+      for (let i = 0; i < 5; i++) {
+        items[i].innerText = history[i] || '➖';
+      }
+    }
+
+    // TTS Logic
+    ttsToggle.addEventListener('click', () => {
+      ttsEnabled = !ttsEnabled;
+      if (ttsEnabled) {
+        ttsToggle.classList.add('active');
+        ttsState.innerText = 'ON';
+        if (currentEmotion) speakEmotion(currentEmotion, true);
+      } else {
+        ttsToggle.classList.remove('active');
+        ttsState.innerText = 'OFF';
+        window.speechSynthesis.cancel();
+      }
+    });
+
+    function speakEmotion(emotion, force = false) {
+      if (!ttsEnabled) return;
+      const now = Date.now();
+      
+      if (force || now - lastSpokenTime > 5000) {
+        window.speechSynthesis.cancel(); 
+        const utterance = new SpeechSynthesisUtterance(LABELS[emotion]);
+        utterance.rate = 1.1;
+        utterance.pitch = 0.9;
+        window.speechSynthesis.speak(utterance);
+        lastSpokenTime = now;
+      }
+    }
+
+    // Start on load
+    window.onload = init;
+  </script>
+</body>
+</html>
